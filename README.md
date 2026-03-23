@@ -96,3 +96,57 @@
     - Tick appearing in the feed → written to `HashMap` → served via `GetLatestPrice`.  
 - **“same‑cloud‑region” feeling**
   - Run everything on the same machine at first, then if you want to go further, deploy on the cloud region physically closest to NY (e.g., `us‑east‑1`).
+
+
+```markdown
+## Testing and stress‑test plan
+
+This system will be tested using a separate load‑generation tool that floods the backend from multiple pressure points where real‑time financial services often fail: burst volume, concurrent streams, and background ingestion load. The goal is to validate both correctness and latency stability under production‑like conditions.
+
+### Stress‑test approach
+
+- Use a dedicated load‑generation tool (e.g., `vegeta`, `k6`, or a custom gRPC client in Rust/Go) to:
+  - Send a high‑rate stream of `GetLatestPrice` requests to the `view` service.  
+  - Open many concurrent `SubscribeLatestPrice` streams across multiple symbols.  
+- Configure the load tool to:
+  - Ramp up gradually and then spike to maximum concurrent requests and streams.  
+  - Run from the same machine first, then from a cloud‑region‑adjacent host to simulate real‑world latency.  
+
+### Pressure points and scenarios
+
+- **Ingestion‑only load**  
+  - Start the NYSE‑style feed at high tick‑rate and monitor:
+    - Time from tick arrival → in‑memory update → `/metrics`.  
+    - Memory and CPU usage of the `ingester` service.  
+
+- **Query‑only load**  
+  - Disable the live feed and replay tick data (e.g., from a log) while sending a sustained wave of `GetLatestPrice` calls to the `view` service.  
+  - Measure:
+    - Median and tail latency (p95, p99) for responses.  
+    - Throughput (queries per second).  
+
+- **Mixed load (ingest + query + streaming)**  
+  - Run the feed at high tick‑rate while:
+    - Simultaneously sending `GetLatestPrice` queries.  
+    - Keeping thousands of long‑lived `SubscribeLatestPrice` streams open.  
+  - Check:
+    - Whether streams stay alive without dropping.  
+    - Whether the ingester can keep up without backpressure overwhelming the service.  
+
+- **Resource‑starvation tests**  
+  - Run experiments under constrained resources:
+    - Limited CPU (e.g., pin to few cores).  
+    - Limited memory or high garbage‑pressure environments.  
+  - Observe:
+    - Latency degradation.  
+    - Whether the system degrades “gracefully” (e.g., queues instead of crashes).  
+
+### Correctness and observability
+
+- Alongside latency, confirm:
+  - No symbol overwrite bugs (e.g., symbol `AAPL` never shows data from `GOOGL`).  
+  - Streaming clients see every tick exactly once (within the bounds of the feed’s guarantees).  
+- Use the `/metrics` endpoint and logs to:
+  - Track tick‑rate vs query‑rate.  
+  - Correlate spikes in load with latency or error‑rate changes.  
+```
